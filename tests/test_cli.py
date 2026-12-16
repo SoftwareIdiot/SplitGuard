@@ -58,3 +58,13 @@ def test_invalid_input_fails_closed(body, tmp_path, capsys):
 def test_oversize_catalog():
     with pytest.raises(ValueError, match="maximum"):
         parse({"tools": [{"name": f"t{i}"} for i in range(513)]})
+
+
+@pytest.mark.parametrize("limit", ["MAX_TEXT_FIELDS", "MAX_POINTER_CHARS"])
+def test_metadata_limits_span_input_files(limit, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("splitguard.snapshot." + limit, 1 if limit == "MAX_TEXT_FIELDS" else 5)
+    files = [tmp_path / name for name in ("a.json", "b.json")]
+    for file in files:
+        file.write_text('{"tools":[{"name":"item"}]}')
+    assert main(["scan", *map(str, files)]) == 2
+    assert "expansion limit" in capsys.readouterr().err

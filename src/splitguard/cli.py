@@ -7,7 +7,8 @@ from itertools import pairwise
 from pathlib import Path
 
 from .analysis import analyze
-from .snapshot import load
+from .pins import compare, manifest, read_lock, write_lock
+from .snapshot import read_catalog
 
 
 def explain(report: dict) -> str:
@@ -18,6 +19,13 @@ def explain(report: dict) -> str:
         f"SplitGuard  /  {report['mode']} analysis",
         f"{len(nodes)} tools  |  {len(edges)} directed edges  |  {len(findings)} findings",
     ]
+    if "approval" in report:
+        lines.append("Approval  |  " + report["approval"])
+        for item in report.get("changes", []):
+            label = f"{item['scope']} {item['change']} {item.get('id', '')}".rstrip()
+            if "fields" in item:
+                label += "  (" + ", ".join(item["fields"]) + ")"
+            lines.append("  " + label)
     for finding in findings:
         lines.extend(["", f"{finding['severity'].upper()}  {finding['rule']}  {finding['reason']}"])
         path = finding["path"]
@@ -49,7 +57,9 @@ def explain(report: dict) -> str:
                     if "target_field" in detail:
                         location += " -> " + target + detail["target_field"]
                     lines.append(f"    -> {kind}  ({location})")
-    if not findings:
+    if report.get("changes"):
+        lines.extend(["", "Review the changes against the approved capture before use."])
+    elif not findings:
         lines.append("No matching patterns. This does not establish safety.")
     else:
         lines.extend(["", "Review these metadata patterns before trusting the tools."])
@@ -58,10 +68,18 @@ def explain(report: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inspect local MCP tool snapshots.")
-    scan = parser.add_subparsers(required=True).add_parser(
-        "scan", help="Analyze a combined catalog"
-    )
-    scan.add_argument("snapshots", type=Path, nargs="+", help="Ordered tools/list or bundle files")
+    commands = parser.add_subparsers(required=True, dest="command")
+    scan = commands.add_parser("scan", help="Analyze a combined catalog")
+    pin = commands.add_parser("pin", help="Record a reviewed catalog in a new lock file")
+    verify = commands.add_parser("verify", help="Compare with an approved lock and scan again")
+    for command in (scan, pin, verify):
+        command.add_argument(
+            "snapshots", type=Path, nargs="+", help="Ordered tools/list or bundle files"
+        )
+        command.add_argument("--json", action="store_true", help="Print a structured report")
+        command.set_defaults(mode="combined")
+    for command in (pin, verify):
+        command.add_argument("--lock", required=True, type=Path, help="Local approval file")
     mode = scan.add_mutually_exclusive_group()
     mode.add_argument(
         "--independent",
@@ -77,14 +95,22 @@ def main(argv: list[str] | None = None) -> int:
         const="adjacent",
         help="Check adjacent descriptions without graph inference",
     )
-    scan.set_defaults(mode="combined")
-    scan.add_argument("--json", action="store_true", help="Print graph and findings as JSON")
     args = parser.parse_args(argv)
     try:
-        report = analyze(load(args.snapshots), mode=args.mode)
+        catalog = read_catalog(args.snapshots)
+        report = analyze(catalog.tools, mode=args.mode)
+        if args.command == "pin":
+            if report["findings"]:
+                report["approval"] = "refused"
+            else:
+                write_lock(args.lock, manifest(catalog))
+                report["approval"] = "created"
+        elif args.command == "verify":
+            report["changes"] = compare(read_lock(args.lock), manifest(catalog))
+            report["approval"] = "changed" if report["changes"] else "unchanged"
         output = json.dumps(report, indent=2) if args.json else explain(report)
         print(output)
-        return int(bool(report["findings"]))
+        return int(bool(report["findings"] or report.get("changes")))
     except (ValueError, OSError, RecursionError) as exc:
         print(f"Scan failed: {ascii(str(exc))}", file=sys.stderr)
         return 2
