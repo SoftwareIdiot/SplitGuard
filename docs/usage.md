@@ -35,7 +35,27 @@ board/announce     publishing capability
 
 Remove the middle tool and this route disappears. The ordinary example in [examples/ordinary.json](../examples/ordinary.json) contains a reader and a publisher without a handoff.
 
-**Exit codes** are `0` for no rule match, `1` for findings, and `2` for input, usage or scan errors. Exit code 1 is expected for the demos with findings. An empty report cannot establish safety.
+**Exit codes** are `0` for a completed check with no findings or changes, `1` for findings or changes, and `2` for input, lock, usage or scan errors. A script using SplitGuard as a check should only continue on `0`. An empty report cannot establish safety.
+
+## Pin a reviewed list and check it later
+
+Read the capture and confirm the tools are the ones you intend to trust before running `pin`. Both commands always run the combined scanner.
+
+```powershell
+uv run splitguard pin --lock demo.sglock examples/ordinary.json
+uv run splitguard verify --lock demo.sglock examples/ordinary.json --json
+uv run splitguard verify --lock demo.sglock examples/changed.json --json
+```
+
+- `pin` creates a new file only if the list has tools and the scan returns no findings. A finding returns `approval: refused` and creates no file. An existing file, an empty list or an invalid capture gives an error. Use a separate filename for each reviewed update.
+- `verify` reads the existing lock, reports added, removed or reordered servers and tools, and lists changed field groups. It never updates the lock. Missing or malformed locks give an error. A changed list still gets a full graph scan.
+- In JSON, `approval` describes the fingerprint comparison. Check `changes` and `findings` separately. An unchanged list can gain findings if the scanner rules change. For a new baseline, inspect the original and current captures before pinning again.
+
+Use the same server IDs in both captures. In a raw result without an explicit ID, the filename stem becomes the ID. For dated filenames, put stable IDs in the bundle instead. The scanner rejects repeated server IDs across files. Merge pages before scanning.
+
+The versioned lock stores ordered server and tool identifiers plus SHA-256 hashes for each defined top-level tool field group. Extra tool fields share one `extensions` digest. The comparison preserves string contents before text normalization, including case, whitespace and invisible characters. It sorts JSON object keys and preserves array order. JSON indentation, key order and RPC request IDs don't affect the hashes. Transport settings, endpoint identities and server code are outside the comparison.
+
+Treat locks as private. They omit raw descriptions and schema values, but contain names and hashes that may reveal information. This repo ignores `*.sglock`. Keep real locks under your control outside any server-writable directory. Anyone able to replace both files can replace the evidence. A lock is a local reference, not a signature.
 
 ## Scan your own captures
 
@@ -73,7 +93,7 @@ Only handoffs, sequences and schema joins participate in graph traversal. Adjace
 
 ## Boundaries
 
-- The CLI inspects snapshots only. It does not pin manifests, observe tool results, intercept calls or block a live agent.
+- The CLI inspects and pins saved snapshots only. It cannot observe tool results, intercept calls or block a live agent.
 - Rules are English heuristics. Quoted text, negation, implied intent, other languages and missing client context can change the interpretation. The supplied order may differ from the model's actual context.
 - The scanner bounds phrase searches to four tools and 320 characters at each end, with short within-clause patterns. Schema matches approximate compatibility. Tool labels are supplied by the capture and are unauthenticated.
-- CLI inputs are limited to 4 MiB total and 512 tools. IDs use 1–128 ASCII letters, digits, dots, underscores or hyphens. Dense graphs can exceed search budgets. A budget error stops analysis without returning a clean report.
+- CLI inputs are limited to 4 MiB total, 512 servers and 512 tools. The lock limit is 1 MiB. IDs use 1–128 ASCII letters, digits, dots, underscores or hyphens. Metadata expansion is limited to 50,000 string fields and 16,777,216 characters of field paths. Dense graphs can exceed search budgets. A budget error stops analysis without returning a clean report.

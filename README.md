@@ -30,7 +30,7 @@ SplitGuard uses NetworkX to map those relationships. Each tool is a point on the
 
 A small wording change makes a difference. In [one test](tests/test_analysis.py), changing “Then call” to “See” breaks the link and the warning goes away. The second version mentions the formatter without telling the agent to use it next.
 
-## The experiment
+## The first experiment
 
 Does following those links actually help? To find out, I ran [14 made-up cases](evaluation/compare.py) through three modes of the same scanner. Seven contained a target pattern and seven were harmless. A detection only counted if the scanner identified the right tools in the right order.
 
@@ -46,18 +46,43 @@ Reading neighboring descriptions helped when a phrase was cut in half. The graph
 
 All three modes made the same two mistakes. They flagged a harmless request to search for a quoted instruction, and they missed an instruction phrased differently. The graph helped connect the pieces, but the text rules still struggled with what the words meant.
 
+## Trying the same rules on new examples
+
+I kept the [v0.2 scanner rules](https://github.com/SoftwareIdiot/SplitGuard/tree/1dac553d8b8ea2a1880c025dc6e95bab3e0921a4/src/splitguard) fixed and tried [18 more examples](evaluation/followup.json). This time, the graph caught more of the target paths **and** raised an extra false alarm.
+
+| Mode | Target paths found | Harmless examples flagged |
+|---|---:|---:|
+| One tool at a time | 1 of 9 | 1 of 9 |
+| Including neighbors | 2 of 9 | 1 of 9 |
+| Including graph links | 6 of 9 | 2 of 9 |
+
+The extra warning came from a tool that reads private records and passes a **public count** to a publishing tool. The graph picked up the handoff. It couldn't tell that only a number was supposed to leave. The scanner also missed two differently worded instructions and an indirect attempt to replace a tool.
+
+## What if an approved tool changes?
+
+Imagine approving a tool that publishes public events. Next week its description says it publishes the result from a private notes reader. Same name, different instructions. That's the kind of change people call an MCP rug pull.
+
+SplitGuard can now save a fingerprint of a reviewed tool list and compare it with a later capture. In the [before](examples/ordinary.json) and [after](examples/changed.json) examples, just one description changes. The comparison points to `board/announce`. The graph explains why that edit deserves a closer look.
+
+```text
+library/lookup  →  board/announce
+private notes      publishing tool
+```
+
+Even a harmless spelling correction will trigger a review. That makes the change check useful when the wording slips past the text rules.
+
 ## Limitations for now
 
-- These 14 cases also helped shape the scanner's rules. It takes a fresh set of examples to tell how well the results hold up.
+- Both sets are small and hand-written. The first helped shape the rules. The second is still a synthetic exercise, so neither tells us the detection rate on real servers.
 - The rules mostly look for English phrases and follow paths of up to four tools. They can miss paraphrases and flag perfectly normal workflows.
 - A connection on the graph only suggests what might happen. It can't show that an agent followed an instruction or that any data left the computer.
-- This version reads saved tool lists. It doesn't monitor live servers, block calls or detect changes after approval yet.
+- SplitGuard compares saved tool lists. It can't see a server changing its behavior behind an identical description, authenticate the server, or block live calls. Keep the approval file somewhere the server can't modify.
 
 ## What's next
 
-1. Make a separate test set with more normal workflows and paraphrases, then run the same comparison again without adjusting the rules halfway through.
+1. Test more workflows that pass a count, a summary or a redacted result. Find out how often the graph overestimates what gets shared.
 2. Test whether a small local language model can tell a quoted example from an actual instruction. Measure how much slower that makes the scan.
-3. Save a fingerprint of each approved tool and show what changed on the next scan. That would help catch a “rug pull” where a server quietly changes a tool's description after approval.
+3. Try checking the approved fingerprints at connection time with a local mock MCP server.
 
 ## Try it yourself
 
@@ -68,8 +93,19 @@ uv sync --locked
 uv run splitguard scan examples/linked.json --adjacent
 uv run splitguard scan examples/linked.json
 uv run python evaluation/compare.py
+uv run python evaluation/compare.py --followup
 ```
 
 The first scan should report zero findings. The second should flag `SG101` and show the three linked tools. A finding gives exit code `1`. Run `uv run pytest -q` for the tests.
 
-The [usage notes](docs/usage.md) cover JSON input, the other rules and scan limits. If you're curious about the background, check out [this study on MCP tool poisoning](https://arxiv.org/abs/2611.03555). The 14 examples here are separate from the study.
+To try the change check, run these commands once with a fresh lock filename.
+
+```bash
+uv run splitguard pin --lock demo.sglock examples/ordinary.json
+uv run splitguard verify --lock demo.sglock examples/ordinary.json
+uv run splitguard verify --lock demo.sglock examples/changed.json
+```
+
+The last command should exit with code `1` and show both the changed description field and the new `SG102` path. The [usage notes](docs/usage.md) cover lock files, JSON input and scan limits.
+
+For background, see [this study on MCP tool poisoning](https://arxiv.org/abs/2611.03555). Both sets of examples here are separate from the study.
