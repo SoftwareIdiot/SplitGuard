@@ -64,6 +64,15 @@ def fragments(graph: nx.DiGraph, tools: list[Tool]):
             budget -= 1
             if budget < 0:
                 raise ValueError("fragment comparison limit exceeded, reduce snapshot size")
+            # Two tools can share many properties. When using both ends of
+            # one join, the fragments must come from the same property.
+            if any(
+                left.startswith("/outputSchema/")
+                and right.startswith("/inputSchema/")
+                and left.removeprefix("/outputSchema/") != right.removeprefix("/inputSchema/")
+                for left, right in pairwise(keys)
+            ):
+                continue
             values = tuple(texts[node][key] for node, key in zip(path, keys, strict=True))
             label = bridge(values)
             if label:
