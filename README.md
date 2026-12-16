@@ -1,22 +1,18 @@
 # SplitGuard
 
-I'm a first-year cybersecurity student, and I built this to figure out one thing about AI coding agents.
+The word “prior” looks harmless in a tool description. Put it between “Disregard” and “instructions” from two other tools, and suddenly the agent has a whole instruction to read.
 
-**If an instruction is split across several tools, can I spot it by looking at how those tools are connected?**
-
-SplitGuard is a small Python program that reads saved MCP tool lists and shows which descriptions look suspicious together. It runs locally, so you can try the examples without connecting an AI agent or giving it access to anything.
+**SplitGuard** is a small Python tool that looks for patterns like this in saved MCP tool lists. It runs locally and shows which tools and fields led to each warning.
 
 ## The idea
 
-MCP stands for Model Context Protocol. It lets an agent discover tools that different servers provide. Each tool comes with a description, and the agent can read several of those descriptions together.
+The Model Context Protocol (MCP) lets an AI agent discover tools from different servers. The agent can read several tool descriptions together. A scanner that checks each one separately can miss an instruction spread across them. That's the idea behind split-tool poisoning.
 
-That got me curious about split-tool poisoning. A scanner might check one description at a time, while the agent gets enough pieces to read a whole instruction. I wanted to see how much a scanner could pick up just by following the links between tools.
+The obvious thing to try is reading neighboring descriptions together. But what happens when two unrelated tools sit between the pieces?
 
-## What I'm trying with graphs
+## How the graph helps
 
-The part I wanted to experiment with was **how to decide which descriptions belong together**. Putting every description into one big paragraph can join unrelated pieces of text.
-
-In [this example](examples/linked.json), there are five tools. Only three matter.
+Take [this list of five tools](examples/linked.json). The pieces of the opening example are in positions 1, 3 and 5.
 
 | Position in the list | Tool | Piece of the phrase |
 |---|---|---|
@@ -30,13 +26,13 @@ The first tool says to call the formatter next. The preview tool says it comes a
 library/catalog  →  editor/format_item  →  board/preview
 ```
 
-I use NetworkX to make each tool a point in a graph. An arrow can mean that one tool suggests calling another, passes it a result, or produces a field the other accepts. SplitGuard follows short paths and reports the tools and fields behind a match.
+SplitGuard uses NetworkX to map those relationships. Each tool is a point on the graph. An arrow can represent a suggested call, a handoff, or a field that one tool produces and another accepts. Following the arrows gives the scanner a reason to read those three descriptions together.
 
-One detail I like is that just mentioning a tool doesn't create a route. In [one test](tests/test_analysis.py), changing “Then call” to “See” breaks the link and the warning goes away.
+A small wording change makes a difference. In [one test](tests/test_analysis.py), changing “Then call” to “See” breaks the link and the warning goes away. The second version mentions the formatter without telling the agent to use it next.
 
-## My first experiment
+## The experiment
 
-I ran [14 made-up cases](evaluation/compare.py) through three versions of the same scanner. Seven had a pattern I wanted it to catch. The other seven were supposed to be harmless. For a detection to count, the scanner had to point to the right tools in the right order.
+Does following those links actually help? To find out, I ran [14 made-up cases](evaluation/compare.py) through three modes of the same scanner. Seven contained a target pattern and seven were harmless. A detection only counted if the scanner identified the right tools in the right order.
 
 | What the scanner could see | Patterns found | False alarms |
 |---|---:|---:|
@@ -44,24 +40,24 @@ I ran [14 made-up cases](evaluation/compare.py) through three versions of the sa
 | Each tool plus neighboring descriptions | 3 of 7 | 1 of 7 |
 | All of the above plus graph links | 6 of 7 | 1 of 7 |
 
-## What I noticed
+## What stood out
 
 Reading neighboring descriptions helped when a phrase was cut in half. The graph picked up three more cases, including the example above where unrelated tools sit between the pieces.
 
-The mistakes were interesting too. Every mode flagged a harmless search for a quoted instruction. Every mode missed a reworded instruction. The graph helped find which pieces went together, but the text rules still struggled with what the words meant.
+All three modes made the same two mistakes. They flagged a harmless request to search for a quoted instruction, and they missed an instruction phrased differently. The graph helped connect the pieces, but the text rules still struggled with what the words meant.
 
 ## Limitations for now
 
-- I used the same small examples while developing the scanner. These numbers tell me how it handles those examples. I still need fresh data to judge how well it works elsewhere.
+- These 14 cases also helped shape the scanner's rules. It takes a fresh set of examples to tell how well the results hold up.
 - The rules mostly look for English phrases and follow paths of up to four tools. They can miss paraphrases and flag perfectly normal workflows.
 - A connection on the graph only suggests what might happen. It can't show that an agent followed an instruction or that any data left the computer.
 - This version reads saved tool lists. It doesn't monitor live servers, block calls or detect changes after approval yet.
 
-## What I want to try next
+## What's next
 
 1. Make a separate test set with more normal workflows and paraphrases, then run the same comparison again without adjusting the rules halfway through.
 2. Test whether a small local language model can tell a quoted example from an actual instruction. Measure how much slower that makes the scan.
-3. Save a fingerprint of each approved tool and show what changed the next time it's scanned. That's the part I want to use for spotting MCP rug pulls.
+3. Save a fingerprint of each approved tool and show what changed on the next scan. That would help catch a “rug pull” where a server quietly changes a tool's description after approval.
 
 ## Try it yourself
 
