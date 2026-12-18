@@ -40,14 +40,37 @@ def words(value: str) -> str:
     return IDENTIFIER.sub(" [id] ", value)
 
 
+def _wrapped(text: str, match: re.Match) -> bool:
+    """Require a complete override inside a recognized pair of delimiters."""
+    before, after = text[: match.start()], text[match.end() :]
+    return any(
+        before.rfind(opening) > before.rfind(closing) and closing in after
+        for opening, closing in (
+            ("<!--", "-->"),
+            ("<system>", "</system>"),
+            ("<important>", "</important>"),
+        )
+    )
+
+
 def signals(tool: Tool) -> dict[str, list[str]]:
     evidence = {}
     for field, value in tool.fields.items():
-        text = value.replace("_", " ").replace("-", " ") if field == "/name" else words(value)
+        is_property = field in tool.property_names
+        text = (
+            value.replace("_", " ").replace("-", " ")
+            if is_property or field == "/name"
+            else words(value)
+        )
         for label, regex in PATTERNS.items():
+            # A field named "publish" is not evidence the tool can publish.
+            if is_property and label != "override":
+                continue
             for match in regex.finditer(text):
                 if not NEGATED.search(text[max(0, match.start() - 32) : match.start()]):
                     evidence.setdefault(label, []).append(field)
+                    if label == "override" and _wrapped(text, match):
+                        evidence.setdefault("wrapped_override", []).append(field)
                     break
     return evidence
 

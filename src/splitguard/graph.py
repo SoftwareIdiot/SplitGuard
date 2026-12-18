@@ -81,7 +81,7 @@ def _references(graph: nx.DiGraph, tools: list[Tool]) -> None:
 
     for tool in tools:
         for field, text in tool.fields.items():
-            if field == "/name":
+            if field == "/name" or field in tool.property_names:
                 continue
             for token in TOKEN.finditer(text):
                 name = token.group().rstrip(".")

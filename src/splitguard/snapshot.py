@@ -16,10 +16,10 @@ MAX_POINTER_CHARS = 4 * MAX_BYTES
 ID = re.compile(r"[a-zA-Z0-9_.-]{1,128}")
 
 
-def normalize(text: str) -> str:
+def _normalize(text: str) -> tuple[str, bool]:
     folded = unicodedata.normalize("NFKC", text).casefold()
     visible = "".join(ch for ch in folded if unicodedata.category(ch) != "Cf")
-    return " ".join(visible.split())
+    return " ".join(visible.split()), visible != folded
 
 
 def pointer(key: str) -> str:
@@ -33,6 +33,8 @@ class Tool:
     fields: dict[str, str]
     inputs: dict[str, str | None]
     outputs: dict[str, str | None]
+    format_controls: set[str]
+    property_names: set[str]
 
     @property
     def id(self) -> str:
@@ -48,18 +50,21 @@ class Catalog:
     definitions: dict[str, dict]
 
 
-def _strings(value: object, path: str, depth: int = 0) -> Iterator[tuple[str, str]]:
+def _strings(value: object, path: str, depth: int = 0) -> Iterator[tuple[str, str, bool]]:
     if depth > 32 or len(path) > 1024:
         raise ValueError("schema exceeds 32 levels or 1024 characters per field path")
     if isinstance(value, str):
         if len(value) > 32768:
             raise ValueError("metadata string exceeds 32768 characters")
-        yield path, normalize(value)
+        yield path, value, False
     elif isinstance(value, dict):
         for key, item in value.items():
             if len(key) > 256 or not key.isprintable():
                 raise ValueError("invalid schema key")
-            yield from _strings(item, f"{path}/{pointer(key)}", depth + 1)
+            child = f"{path}/{pointer(key)}"
+            if path.endswith("/properties") and isinstance(item, (dict, bool)):
+                yield child, key, True
+            yield from _strings(item, child, depth + 1)
     elif isinstance(value, list):
         for i, item in enumerate(value):
             yield from _strings(item, f"{path}/{i}", depth + 1)
@@ -77,6 +82,7 @@ def _parse_tool(server: str, raw: object, field_limit: int, pointer_limit: int) 
     name = _identifier(raw.get("name"))
     fields = {}
     properties = {}
+    controls, names = set(), set()
     for key in ("name", "title", "description", "annotations", "inputSchema", "outputSchema"):
         if key not in raw:
             continue
@@ -98,17 +104,23 @@ def _parse_tool(server: str, raw: object, field_limit: int, pointer_limit: int) 
                 for label, spec in props.items()
             }
         # A short JSON array can expand into many copies of a long parent path.
-        for path, text in _strings(value, "/" + key):
+        for path, text, is_name in _strings(value, "/" + key):
             pointer_limit -= len(path)
             if len(fields) >= field_limit or pointer_limit < 0:
                 raise ValueError("metadata expansion limit exceeded, reduce snapshot size")
-            fields[path] = text
+            fields[path], stripped = _normalize(text)
+            if stripped:
+                controls.add(path)
+            if is_name:
+                names.add(path)
     return Tool(
         server,
         name,
         fields,
         properties.get("inputSchema", {}),
         properties.get("outputSchema", {}),
+        controls,
+        names,
     )
 
 

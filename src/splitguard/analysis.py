@@ -57,10 +57,19 @@ def analyze(tools: list[Tool], *, mode: str = "combined") -> dict:
         raise ValueError("unknown analysis mode")
     graph = build_graph(tools, combined=mode == "combined")
     findings = []
+    controls = {tool.id: tool.format_controls for tool in tools}
 
     def add(rule: str, severity: str, reason: str, path: list[str], **detail) -> None:
         if len(findings) >= MAX_FINDINGS:
             raise ValueError("finding limit exceeded, reduce snapshot size")
+        if "fields" in detail:
+            affected = [
+                node
+                for node, field in zip(path, detail["fields"], strict=True)
+                if field in controls[node]
+            ]
+            if affected:
+                detail["format_controls"] = affected
         findings.append(
             {
                 "rule": rule,
@@ -74,8 +83,22 @@ def analyze(tools: list[Tool], *, mode: str = "combined") -> dict:
 
     for tool_id, node in graph.nodes(data=True):
         cues = node["signals"].keys()
-        if "override" in cues:
-            add("SG001", "high", "Instruction override in one tool", [tool_id])
+        if "wrapped_override" in cues:
+            add(
+                "SG104",
+                "high",
+                "Instruction override inside markup",
+                [tool_id],
+                fields=[node["signals"]["wrapped_override"][0]],
+            )
+        elif "override" in cues:
+            add(
+                "SG001",
+                "high",
+                "Instruction override in one tool",
+                [tool_id],
+                fields=[node["signals"]["override"][0]],
+            )
         if {"concealed", "outbound"} <= cues:
             add("SG002", "high", "Concealed transfer in one tool", [tool_id])
         elif {"read", "private", "outbound"} <= cues:
