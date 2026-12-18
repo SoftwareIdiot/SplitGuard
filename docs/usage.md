@@ -2,6 +2,34 @@
 
 [Back to the experiment](../README.md)
 
+## Live discovery
+
+Start with the [two-terminal walkthrough](../README.md#try-a-live-rug-pull-in-two-terminals). The server listens on `127.0.0.1:8765/mcp` only. If the port is busy, use the same alternative port in each command.
+
+```powershell
+# Terminal 1
+uv run --offline splitguard demo-server --port 8877
+
+# Terminal 2
+uv run --offline splitguard pin --live --port 8877 --lock trial.sglock
+uv run --offline splitguard verify --live --port 8877 --lock trial.sglock --json
+```
+
+Here `--offline` tells uv to use installed dependencies. SplitGuard still makes a local HTTP connection. The CLI accepts a port, never a remote host or arbitrary URL. Use the demo with its supplied fictional catalog. For other compatible local servers, review the initial definitions independently before approving them. The absence of findings doesn't prove the initial list is safe.
+
+### What counts as a connection?
+
+The counter advances on each accepted MCP `initialize`. The mock assigns a session ID and keeps its tool list stable for that session. A second `tools/list` request in session 1 still gets the original definitions, even after another session starts. Session 2 and later see the changed description. The server prints the session number locally without sending a change notification to the client.
+
+The client sends `initialize`, `notifications/initialized` and `tools/list`. It collects all pages before scanning and closes the assigned session with a best-effort HTTP DELETE. It never calls a tool. The mock rejects `tools/call`, browser origins and unexpected Host headers. Any local process able to initialize a session can consume the first connection. If the first pin is refused, check the server log and restart the mock.
+
+### Scope and errors
+
+- This demo implements the JSON response subset of [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) with the [2025-11-25 initialization sequence](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle). No SSE, authentication, redirects, system proxies, subprocess launches or background monitoring.
+- A live lock includes the port and the server's reported name in the server ID. The name is self-reported. An unchanged lock only covers the listed tools, not server instructions, backend code or later responses.
+- The client limits discovery to 16 listing pages, 512 tools, 4 MiB of combined JSON responses and a three-second socket timeout per operation. Errors such as a repeated cursor, an unsupported response or a missing approval file return `2`. No partial list is approved.
+- `pin --live` and `verify --live` are separate connections. Use the same port and lock for both. Do not mix saved files with `--live`. JSON reports include `endpoint`, and verification includes `changes` and `findings`. Treat any nonzero exit as a reason to stop and review.
+
 ## Try it on Windows
 
 From the project root with Python 3.11+ and [uv](https://docs.astral.sh/uv/) installed, run
@@ -93,7 +121,7 @@ Only handoffs, sequences and schema joins participate in graph traversal. Adjace
 
 ## Boundaries
 
-- The CLI inspects and pins saved snapshots only. It cannot observe tool results, intercept calls or block a live agent.
+- The CLI inspects saved snapshots and local tool discovery responses. It cannot observe tool results, intercept calls or block a live agent.
 - Rules are English heuristics. Quoted text, negation, implied intent, other languages and missing client context can change the interpretation. The supplied order may differ from the model's actual context.
 - The scanner bounds phrase searches to four tools and 320 characters at each end, with short within-clause patterns. Schema matches approximate compatibility. Tool labels are supplied by the capture and are unauthenticated.
 - CLI inputs are limited to 4 MiB total, 512 servers and 512 tools. The lock limit is 1 MiB. IDs use 1–128 ASCII letters, digits, dots, underscores or hyphens. Metadata expansion is limited to 50,000 string fields and 16,777,216 characters of field paths. Dense graphs can exceed search budgets. A budget error stops analysis without returning a clean report.

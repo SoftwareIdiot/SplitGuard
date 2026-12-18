@@ -1,7 +1,7 @@
 [project]
 name = "splitguard"
-version = "0.2.0"
-description = "Offline graph analysis of combined MCP tool definitions"
+version = "0.3.0"
+description = "Graph analysis and approval checks for saved and local MCP tool definitions"
 requires-python = ">=3.11"
 dependencies = ["networkx>=3.4,<4"]
 

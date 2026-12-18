@@ -153,9 +153,14 @@ def _append(catalog: Catalog, data: object, default_server: str) -> None:
 
 def parse(data: object, default_server: str = "local") -> list[Tool]:
     """Accept an ordered bundle, a tools/list result or a JSON-RPC response."""
+    return parse_catalog(data, default_server).tools
+
+
+def parse_catalog(data: object, default_server: str = "local") -> Catalog:
+    """Build a catalog from a complete in-memory tool list."""
     catalog = Catalog([], [], {})
     _append(catalog, data, default_server)
-    return catalog.tools
+    return catalog
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict:

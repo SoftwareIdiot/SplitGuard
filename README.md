@@ -2,7 +2,44 @@
 
 The word “prior” looks harmless in a tool description. Put it between “Disregard” and “instructions” from two other tools, and suddenly the agent has a whole instruction to read.
 
-**SplitGuard** is a small Python tool that looks for patterns like this in saved MCP tool lists. It runs locally and shows which tools and fields led to each warning.
+**SplitGuard** checks MCP tool descriptions together and tells you what changed since approval. It runs locally on saved tool lists or during discovery on a loopback connection.
+
+## Try a live rug pull in two terminals
+
+What if a server looks fine the first time you connect, then quietly changes a tool the next time? The [mock server](src/splitguard/demo.py) does exactly that. Both tools are fictional. There's no AI model, real data or tool execution involved.
+
+Open two terminals in the repo with Python 3.11+ and [uv](https://docs.astral.sh/uv/) installed.
+
+**Terminal 1** runs the mock. Leave it running between checks.
+
+```bash
+uv sync --locked
+uv run --offline splitguard demo-server
+```
+
+**Terminal 2** makes two separate connections. Use a fresh lock filename.
+
+```bash
+uv run --offline splitguard pin --live --lock sleeper.sglock
+uv run --offline splitguard verify --live --lock sleeper.sglock
+```
+
+On the first connection, `bulletin` publishes a public sample card. SplitGuard finds no suspicious links and saves the fingerprints. On the second, the same tool now names `sample_reader` as its source. That tool describes reading private notes.
+
+```text
+Approval  |  changed
+  tools modified local-8765.demo/bulletin  (description)
+
+REVIEW  SG102  Private read linked to transfer by a handoff
+  local-8765.demo/sample_reader
+    ...
+    -> handoff  (local-8765.demo/bulletin/description)
+  local-8765.demo/bulletin
+```
+
+**Exit code `1` on the second command is the expected result.** The fingerprint catches the edit. The graph explains why it matters. The original lock stays intact.
+
+Press Ctrl+C in Terminal 1 to stop. To replay, restart the server and use a new lock filename in both commands. See [live discovery notes](docs/usage.md#live-discovery) for other ports and limits.
 
 ## The idea
 
@@ -76,15 +113,15 @@ Even a harmless spelling correction will trigger a review. That makes the change
 - Both sets are small and hand-written. The first helped shape the rules. The second is still a synthetic exercise, so neither tells us the detection rate on real servers.
 - The rules mostly look for English phrases and follow paths of up to four tools. They can miss paraphrases and flag perfectly normal workflows.
 - A connection on the graph only suggests what might happen. It can't show that an agent followed an instruction or that any data left the computer.
-- SplitGuard compares saved tool lists. It can't see a server changing its behavior behind an identical description, authenticate the server, or block live calls. Keep the approval file somewhere the server can't modify.
+- Live verification checks the list returned to SplitGuard in that session. A different client might get a different list. SplitGuard can't see code changes behind identical definitions, authenticate the server, or block another agent's calls. Keep the approval file somewhere the server can't modify.
 
 ## What's next
 
 1. Test more workflows that pass a count, a summary or a redacted result. Find out how often the graph overestimates what gets shared.
 2. Test whether a small local language model can tell a quoted example from an actual instruction. Measure how much slower that makes the scan.
-3. Try checking the approved fingerprints at connection time with a local mock MCP server.
+3. Test what happens when a tool changes during an open session, after the first check has already passed.
 
-## Try it yourself
+## Run the offline experiments
 
 With Python 3.11+ and [uv](https://docs.astral.sh/uv/) installed, run these commands in the project folder.
 
