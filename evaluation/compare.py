@@ -106,6 +106,13 @@ def main():
         const="schema.json",
         help="Use the nested metadata and markup cases",
     )
+    selection.add_argument(
+        "--heldout",
+        action="store_const",
+        dest="dataset",
+        const="heldout.json",
+        help="Score the frozen v0.4 scanner on fresh synthetic cases",
+    )
     args = parser.parse_args()
     dataset = followup(args.dataset) if args.dataset else cases()
     print(f"{'Synthetic case':26}" + "".join(f"{m:>14}" for m in MODES))
