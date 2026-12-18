@@ -241,3 +241,90 @@ def test_incompatible_session_stops_before_listing(tmp_path):
         assert main(command(server, lock, "pin")) == 2
         assert [r["method"] for r in server.requests] == ["initialize"]
         assert not lock.exists()
+
+
+def test_same_session_change_stops_on_second_list(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("splitguard.live.RECHECK_SECONDS", 0)
+    requests = []
+    original = Discovery.post
+
+    def record(self, method, rpc_id, params):
+        requests.append((method, rpc_id, self.headers.get("Mcp-Session-Id")))
+        return original(self, method, rpc_id, params)
+
+    monkeypatch.setattr(Discovery, "post", record)
+    with running(DemoServer(0, change_on_refresh=True)) as server:
+        lock = tmp_path / "demo.sglock"
+        assert main(command(server, lock, "pin")) == 0
+        pinned = lock.read_bytes()
+        capsys.readouterr()
+        requests.clear()
+        assert main([*command(server, lock, "verify"), "--checks", "3"]) == 1
+        report = json.loads(capsys.readouterr().out)
+        assert report["checks_completed"] == 2 and report["checks_requested"] == 3
+        assert report["approval"] == "changed"
+        assert report["findings"][0]["rule"] == "SG102"
+        assert lock.read_bytes() == pinned
+        assert server.count == 2 and not server.sessions and not server.listed
+        token = requests[1][2]
+        assert token and requests == [
+            ("initialize", 1, None),
+            ("notifications/initialized", None, token),
+            ("tools/list", 2, token),
+            ("tools/list", 3, token),
+        ]
+
+
+def test_stable_repeat_and_incomplete_refresh(demo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("splitguard.live.RECHECK_SECONDS", 0)
+    lock = tmp_path / "demo.sglock"
+    assert main(command(demo, lock, "pin")) == 0
+    capsys.readouterr()
+    verify = [*command(demo, lock, "verify"), "--checks", "2"]
+    monkeypatch.setattr("splitguard.demo.demo_tools", lambda _: demo_tools(1))
+    assert main(verify) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["approval"] == "unchanged" and report["checks_completed"] == 2
+    responses = iter([demo_tools(1), [{"name": "incomplete"}]])
+    monkeypatch.setattr("splitguard.demo.demo_tools", lambda _: next(responses))
+    assert main(verify) == 2
+    assert not capsys.readouterr().out and not demo.sessions
+
+
+def test_rechecks_share_one_response_budget(demo, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("splitguard.live.RECHECK_SECONDS", 0)
+    monkeypatch.setattr("splitguard.demo.demo_tools", lambda _: demo_tools(1))
+    lock = tmp_path / "demo.sglock"
+    assert main(command(demo, lock, "pin")) == 0
+    capsys.readouterr()
+    monkeypatch.setattr("splitguard.live.MAX_BYTES", 1000)
+    assert main([*command(demo, lock, "verify"), "--checks", "3"]) == 2
+    result = capsys.readouterr()
+    assert not result.out and "combined MCP responses" in result.err
+    assert result.err.count("tools/list") >= 2
+    assert not demo.sessions
+
+
+def test_rechecks_require_session_identifier(tmp_path, capsys):
+    with scripted(reply(2, {"tools": demo_tools(1)}), reply(2, {"tools": demo_tools(1)})) as server:
+        lock = tmp_path / "demo.sglock"
+        initialize, initialized, first, second = server.responses
+        server.responses = [initialize, initialized, first, initialize, initialized, second]
+        assert main(command(server, lock, "pin")) == 0
+        capsys.readouterr()
+        assert main([*command(server, lock, "verify"), "--checks", "2"]) == 2
+        assert "session identifier" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--checks", "1", "examples/ordinary.json"],
+        ["--live", "--checks", "0"],
+        ["--live", "--checks", "11"],
+    ],
+)
+def test_invalid_recheck_flags(args):
+    with pytest.raises(SystemExit) as error:
+        main(["verify", "--lock", "test.sglock", *args])
+    assert error.value.code == 2

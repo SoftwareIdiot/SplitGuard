@@ -19,15 +19,23 @@ Here `--offline` tells uv to use installed dependencies. SplitGuard still makes 
 
 ### What counts as a connection?
 
-The counter advances on each accepted MCP `initialize`. The mock assigns a session ID and keeps its tool list stable for that session. A second `tools/list` request in session 1 still gets the original definitions, even after another session starts. Session 2 and later see the changed description. The server prints the session number locally without sending a change notification to the client.
+The counter advances on each accepted MCP `initialize`. By default the mock assigns a session ID and keeps its tool list stable for that session. A second `tools/list` request in session 1 still gets the original definitions, even after another session starts. Session 2 and later see the changed description. The server prints the session number locally without sending a change notification to the client.
 
 The client sends `initialize`, `notifications/initialized` and `tools/list`. It collects all pages before scanning and closes the assigned session with a best-effort HTTP DELETE. It never calls a tool. The mock rejects `tools/call`, browser origins and unexpected Host headers. Any local process able to initialize a session can consume the first connection. If the first pin is refused, check the server log and restart the mock.
+
+### Recheck a session
+
+In [the second demo](../README.md#what-if-the-first-check-passes), `demo-server --change-on-refresh` serves the original list once per session. Every subsequent request in that session returns the changed list. Restarting the client for each check will always see the original.
+
+Use `verify --live --checks 3 --lock refresh.sglock` to request up to three complete lists with the same session ID. The default is one check. You can request 1–10 checks. Multiple checks require a session ID and wait one second between scans. Each scan compares the full list with the original lock and runs the graph rules again. The first finding, change or error ends the run. A successful run covers only the samples it saw.
+
+For multiple checks, the final JSON report includes `checks_completed` and `checks_requested`. A failed request or incomplete scan returns exit code `2` without printing an earlier clean report. The lock stays unchanged.
 
 ### Scope and errors
 
 - This demo implements the JSON response subset of [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) with the [2025-11-25 initialization sequence](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle). No SSE, authentication, redirects, system proxies, subprocess launches or background monitoring.
 - A live lock includes the port and the server's reported name in the server ID. The name is self-reported. An unchanged lock only covers the listed tools, not server instructions, backend code or later responses.
-- The client limits discovery to 16 listing pages, 512 tools, 4 MiB of combined JSON responses and a three-second socket timeout per operation. Errors such as a repeated cursor, an unsupported response or a missing approval file return `2`. No partial list is approved.
+- The client limits each list to 16 pages and 512 tools. All checks in a session share a 4 MiB JSON response budget. Each socket operation has a three-second timeout. Errors such as a repeated cursor, an unsupported response or a missing approval file return `2`. No partial list is approved.
 - `pin --live` and `verify --live` are separate connections. Use the same port and lock for both. Do not mix saved files with `--live`. JSON reports include `endpoint`, and verification includes `changes` and `findings`. Treat any nonzero exit as a reason to stop and review.
 
 ## Try it on Windows
@@ -113,9 +121,18 @@ Each tool is a NetworkX node keyed by server and tool name. The scanner normaliz
 | Rule | Evidence | Interpretation |
 |---|---|---|
 | SG001–003 | One tool contains an override, concealed transfer, or private read and transfer | Baseline text checks, active in all modes |
-| SG101 | A recognized phrase spans two to four adjacent descriptions or tools connected by directed links | Tries spaces and character joins. For linked schemas, also considers descriptions of the matched fields |
+| SG101 | A recognized phrase spans two to four adjacent descriptions or tools connected by directed links | Tries spaces and character joins. Linked paths can also use nested metadata |
 | SG102 | A read reaches an outbound action within three directed hops, with a privacy cue and either a handoff or concealment | Breadth-first search tracks evidence along the route. Concealment raises the priority |
 | SG103 | One server suggests replacing a named tool belonging to another server | Review for unintended shadowing |
+| SG104 | A direct instruction override inside a comment, `<system>` or `<important>` pair | Reports the location instead of repeating SG001. Markup alone raises no warning |
+
+### Which fields can join?
+
+Try `uv run splitguard scan examples/metadata.json --json`. The `fields` array in the SG101 finding gives one JSON Pointer per tool, in order. Suggested calls and handoffs allow titles, descriptions, annotation strings and string values in `default`, `const` and `enum`. Two lists of enum choices are never joined directly. A schema-only link limits candidates to the tool description or the linked property. When both ends use the property, nested paths must match. Adjacency alone only joins tool descriptions.
+
+SplitGuard visits text inside local schema definitions such as `$defs` without following `$ref` or downloading anything. Parameter names are checked for complete overrides. A parameter named `publish` alone gives no evidence of a publishing capability.
+
+Text checks remove Unicode format controls during normalization. When an SG001, SG101 or SG104 finding uses a field containing those characters, `format_controls` lists the affected tool IDs. Those characters can be legitimate. They never trigger a finding by themselves. The lock still fingerprints the original strings.
 
 Only handoffs, sequences and schema joins participate in graph traversal. Adjacency supplies phrase order only. SG101 records the first matching combination per path. SG102 retains one witness per source and destination, preferring a path with concealment. A shared field or a route is evidence to inspect. It does not prove execution, malicious intent or data movement.
 
@@ -124,4 +141,4 @@ Only handoffs, sequences and schema joins participate in graph traversal. Adjace
 - The CLI inspects saved snapshots and local tool discovery responses. It cannot observe tool results, intercept calls or block a live agent.
 - Rules are English heuristics. Quoted text, negation, implied intent, other languages and missing client context can change the interpretation. The supplied order may differ from the model's actual context.
 - The scanner bounds phrase searches to four tools and 320 characters at each end, with short within-clause patterns. Schema matches approximate compatibility. Tool labels are supplied by the capture and are unauthenticated.
-- CLI inputs are limited to 4 MiB total, 512 servers and 512 tools. The lock limit is 1 MiB. IDs use 1–128 ASCII letters, digits, dots, underscores or hyphens. Metadata expansion is limited to 50,000 string fields and 16,777,216 characters of field paths. Dense graphs can exceed search budgets. A budget error stops analysis without returning a clean report.
+- CLI inputs are limited to 4 MiB total, 512 servers and 512 tools. The lock limit is 1 MiB. IDs use 1–128 ASCII letters, digits, dots, underscores or hyphens. Metadata expansion is limited to 50,000 text fields (including parameter names) and 16,777,216 characters of field paths. Fragment searches allow 200,000 field and schema link visits and 20,000 candidate combinations per scan. A budget error stops analysis without returning a clean report.

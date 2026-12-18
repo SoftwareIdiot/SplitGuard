@@ -3,25 +3,36 @@
 import argparse
 import json
 import sys
+from contextlib import closing, nullcontext
 from itertools import pairwise
 from pathlib import Path
 
 from .analysis import analyze
-from .live import DEFAULT_PORT, HOST, discover
+from .live import DEFAULT_PORT, HOST, MAX_CHECKS, observe
 from .pins import compare, manifest, read_lock, write_lock
 from .snapshot import read_catalog
 
 
 def explain(report: dict) -> str:
+    def count(items, noun):
+        return f"{len(items)} {noun}" + ("" if len(items) == 1 else "s")
+
     nodes = {n["id"]: n for n in report["nodes"]}
     edges = {(e["source"], e["target"]): e["evidence"] for e in report["edges"]}
     findings = report["findings"]
     lines = [
         f"SplitGuard  /  {report['mode']} analysis",
-        f"{len(nodes)} tools  |  {len(edges)} directed edges  |  {len(findings)} findings",
+        "  |  ".join(
+            [count(nodes, "tool"), count(edges, "directed edge"), count(findings, "finding")]
+        ),
     ]
     if "endpoint" in report:
         lines.append("MCP discovery  |  " + report["endpoint"])
+    if "checks_completed" in report:
+        lines.append(
+            f"Checked {report['checks_completed']} of {report['checks_requested']} "
+            "tool lists in one session"
+        )
     if "approval" in report:
         lines.append("Approval  |  " + report["approval"])
         for item in report.get("changes", []):
@@ -36,6 +47,8 @@ def explain(report: dict) -> str:
             lines.append("  " + source)
             if "basis" in finding:
                 lines.append(f"    {finding['basis']} fragment  {finding['fields'][i]}")
+            if source in finding.get("format_controls", []):
+                lines.append(f"    Unicode format controls in {finding['fields'][i]}")
             for signal, fields in nodes[source]["signals"].items():
                 lines.append(f"    {signal}  {fields[0]}")
             if target:
@@ -50,8 +63,8 @@ def explain(report: dict) -> str:
                                 for d in locations
                                 if loc
                                 and (
-                                    d["field"] + "/description" == loc[i]
-                                    or d["target_field"] + "/description" == loc[i + 1]
+                                    loc[i].startswith(d["field"] + "/")
+                                    or loc[i + 1].startswith(d["target_field"] + "/")
                                 )
                             ),
                             detail,
@@ -75,7 +88,16 @@ def main(argv: list[str] | None = None) -> int:
     scan = commands.add_parser("scan", help="Analyze a combined catalog")
     pin = commands.add_parser("pin", help="Record a reviewed catalog in a new lock file")
     verify = commands.add_parser("verify", help="Compare with an approved lock and scan again")
-    demo = commands.add_parser("demo-server", help="Start the two-session mock on 127.0.0.1")
+    demo = commands.add_parser("demo-server", help="Start the discovery mock on 127.0.0.1")
+    demo.add_argument(
+        "--change-on-refresh", action="store_true", help="Change on the second list in each session"
+    )
+    verify.add_argument(
+        "--checks",
+        type=int,
+        choices=range(1, MAX_CHECKS + 1),
+        help="Check this many lists in one live session, one second apart (default 1)",
+    )
     for command in (demo, pin, verify):
         command.add_argument("--port", type=int, help=f"Loopback port (default {DEFAULT_PORT})")
     for command in (scan, pin, verify):
@@ -110,6 +132,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     port = getattr(args, "port", None)
     live = getattr(args, "live", False)
+    checks = getattr(args, "checks", None)
+    if checks is not None and not live:
+        parser.error("--checks requires --live")
+    checks = checks or 1
     if port is not None and not 1 <= port <= 65535:
         parser.error("port must be between 1 and 65535")
     if args.command in ("pin", "verify"):
@@ -122,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "demo-server":
             from .demo import serve
 
-            serve(port)
+            serve(port, change_on_refresh=args.change_on_refresh)
             return 0
         # A mistyped lock path should not consume the first session.
         approved = read_lock(args.lock) if args.command == "verify" else None
@@ -131,8 +157,19 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("lock already exists, choose a new path after review")
             if not args.lock.parent.is_dir():
                 raise ValueError("lock directory does not exist")
-        catalog = discover(port) if live else read_catalog(args.snapshots)
-        report = analyze(catalog.tools, mode=args.mode)
+        source = (
+            closing(observe(port, checks)) if live else nullcontext([read_catalog(args.snapshots)])
+        )
+        with source as captures:
+            for index, catalog in enumerate(captures, 1):
+                report = analyze(catalog.tools, mode=args.mode)
+                if checks > 1:
+                    report.update(checks_completed=index, checks_requested=checks)
+                if approved is not None:
+                    report["changes"] = compare(approved, manifest(catalog))
+                    report["approval"] = "changed" if report["changes"] else "unchanged"
+                if report["findings"] or report.get("changes"):
+                    break
         if live:
             report["endpoint"] = f"http://{HOST}:{port}/mcp"
         if args.command == "pin":
@@ -141,9 +178,6 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 write_lock(args.lock, manifest(catalog))
                 report["approval"] = "created"
-        elif approved is not None:
-            report["changes"] = compare(approved, manifest(catalog))
-            report["approval"] = "changed" if report["changes"] else "unchanged"
         output = json.dumps(report, indent=2) if args.json else explain(report)
         print(output)
         return int(bool(report["findings"] or report.get("changes")))

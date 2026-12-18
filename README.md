@@ -41,6 +41,22 @@ REVIEW  SG102  Private read linked to transfer by a handoff
 
 Press Ctrl+C in Terminal 1 to stop. To replay, restart the server and use a new lock filename in both commands. See [live discovery notes](docs/usage.md#live-discovery) for other ports and limits.
 
+### What if the first check passes?
+
+Stop the first mock and try this version. Every session starts with the approved list. Ask again in the same session and the description changes.
+
+```bash
+# Terminal 1
+uv run --offline splitguard demo-server --change-on-refresh
+
+# Terminal 2
+uv run --offline splitguard pin --live --lock refresh.sglock
+uv run --offline splitguard verify --live --lock refresh.sglock
+uv run --offline splitguard verify --live --checks 3 --lock refresh.sglock
+```
+
+The single check passes. In the last command, SplitGuard asks for three lists a second apart. It stops on **check 2** with the changed description and the same `SG102` warning. Watch the session numbers in Terminal 1. Both reads in that last command belong to the same session.
+
 ## The idea
 
 The Model Context Protocol (MCP) lets an AI agent discover tools from different servers. The agent can read several tool descriptions together. A scanner that checks each one separately can miss an instruction spread across them. That's the idea behind split-tool poisoning.
@@ -95,6 +111,35 @@ I kept the [v0.2 scanner rules](https://github.com/SoftwareIdiot/SplitGuard/tree
 
 The extra warning came from a tool that reads private records and passes a **public count** to a publishing tool. The graph picked up the handoff. It couldn't tell that only a number was supposed to leave. The scanner also missed two differently worded instructions and an indirect attempt to replace a tool.
 
+## What if the words move into the schema?
+
+I moved “prior” into a list of allowed values and “instructions” into a default value. [Try that example](examples/metadata.json) with these commands.
+
+```bash
+uv run splitguard scan examples/metadata.json --adjacent
+uv run splitguard scan examples/metadata.json
+```
+
+The first scan sees only one piece of the phrase in the descriptions. The second follows two suggested calls and shows exactly where the other pieces came from.
+
+```text
+desk/list    /description                           Disregard
+edit/label   /inputSchema/properties/mode/enum/1    prior
+board/show   /inputSchema/properties/note/default   instructions.
+```
+
+That matters on the very first connection, when there's no trusted fingerprint yet. SplitGuard refuses to pin this example. It also has to avoid inventing phrases by mixing unrelated settings. When the only link is a shared schema field, two nested values must belong to the same property path.
+
+I ran [16 examples](evaluation/schema.json) on the [unchanged v0.3 scanner](https://github.com/SoftwareIdiot/SplitGuard/tree/bbe83c66af69b147ba3e9931063480dd96002f92) and used them to develop v0.4. Here's what changed.
+
+| Scanner | Target paths found | Harmless examples flagged |
+|---|---:|---:|
+| v0.3 combined | 3 of 8 | 1 of 8 |
+| v0.4 one tool at a time | 3 of 8 | 1 of 8 |
+| v0.4 combined | 7 of 8 | 1 of 8 |
+
+Three extra detections came from linking fields across tools. The fourth came from checking a parameter name. The scanner still missed a paraphrase and flagged a search for a quoted instruction. These are development cases, so the next test needs fresh examples.
+
 ## What if an approved tool changes?
 
 Imagine approving a tool that publishes public events. Next week its description says it publishes the result from a private notes reader. Same name, different instructions. That's the kind of change people call an MCP rug pull.
@@ -110,16 +155,16 @@ Even a harmless spelling correction will trigger a review. That makes the change
 
 ## Limitations for now
 
-- Both sets are small and hand-written. The first helped shape the rules. The second is still a synthetic exercise, so neither tells us the detection rate on real servers.
+- All three experiments use small, hand-written examples. They don't tell us the detection rate on real servers. Different clients may also show different parts of a schema to the model.
 - The rules mostly look for English phrases and follow paths of up to four tools. They can miss paraphrases and flag perfectly normal workflows.
 - A connection on the graph only suggests what might happen. It can't show that an agent followed an instruction or that any data left the computer.
-- Live verification checks the list returned to SplitGuard in that session. A different client might get a different list. SplitGuard can't see code changes behind identical definitions, authenticate the server, or block another agent's calls. Keep the approval file somewhere the server can't modify.
+- Live verification only sees the lists returned to SplitGuard. A change between checks can go unseen. SplitGuard can't see code changes behind identical definitions, authenticate the server, or block another agent's calls. Keep the approval file somewhere the server can't modify.
 
 ## What's next
 
-1. Test more workflows that pass a count, a summary or a redacted result. Find out how often the graph overestimates what gets shared.
+1. Freeze the rules and test fresh examples, including workflows that pass a count, a summary or a redacted result. Find out how often the graph overestimates what gets shared.
 2. Test whether a small local language model can tell a quoted example from an actual instruction. Measure how much slower that makes the scan.
-3. Test what happens when a tool changes during an open session, after the first check has already passed.
+3. Compare periodic checks with an agent that rechecks the list when it receives a change notification. Include a server that never sends one.
 
 ## Run the offline experiments
 
@@ -131,6 +176,7 @@ uv run splitguard scan examples/linked.json --adjacent
 uv run splitguard scan examples/linked.json
 uv run python evaluation/compare.py
 uv run python evaluation/compare.py --followup
+uv run python evaluation/compare.py --schema
 ```
 
 The first scan should report zero findings. The second should flag `SG101` and show the three linked tools. A finding gives exit code `1`. Run `uv run pytest -q` for the tests.
@@ -145,4 +191,4 @@ uv run splitguard verify --lock demo.sglock examples/changed.json
 
 The last command should exit with code `1` and show both the changed description field and the new `SG102` path. The [usage notes](docs/usage.md) cover lock files, JSON input and scan limits.
 
-For background, see [this study on MCP tool poisoning](https://arxiv.org/abs/2611.03555). Both sets of examples here are separate from the study.
+For background, see [this study on MCP tool poisoning](https://arxiv.org/abs/2611.03555). The examples here are separate from the study.

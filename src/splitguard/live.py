@@ -2,6 +2,8 @@
 
 import json
 import re
+import time
+from collections.abc import Iterator
 from contextlib import closing, suppress
 from http.client import HTTPConnection, HTTPException
 from importlib.metadata import version
@@ -13,12 +15,15 @@ DEFAULT_PORT = 8765
 PROTOCOL = "2025-11-25"
 MAX_PAGES = 16
 TIMEOUT = 3
+RECHECK_SECONDS = 1
+MAX_CHECKS = 10
 
 
 class Discovery:
     def __init__(self, port: int):
         self.port = port
         self.remaining = MAX_BYTES
+        self.next_id = 2
         self.headers = {
             "Accept": "application/json, text/event-stream",
             "Content-Type": "application/json",
@@ -66,8 +71,9 @@ class Discovery:
 
     def list_tools(self) -> list[dict]:
         tools, cursors, params = [], set(), {}
-        for page in range(MAX_PAGES):
-            result = self.post("tools/list", page + 2, params)
+        for _ in range(MAX_PAGES):
+            result = self.post("tools/list", self.next_id, params)
+            self.next_id += 1
             batch = result.get("tools")
             if not isinstance(batch, list) or len(tools) + len(batch) > MAX_TOOLS:
                 raise ValueError("invalid or oversized MCP tool list")
@@ -111,7 +117,11 @@ class Discovery:
             raise ValueError("incompatible MCP initialization or missing tools capability")
         self.post("notifications/initialized", None, {})
         # Bind local captures to the port as well as the advertised name.
-        return parse_catalog({"tools": self.list_tools()}, f"local-{self.port}.{info['name']}")
+        self.server_id = f"local-{self.port}.{info['name']}"
+        return self.refresh()
+
+    def refresh(self) -> Catalog:
+        return parse_catalog({"tools": self.list_tools()}, self.server_id)
 
     def close(self):
         if "Mcp-Session-Id" in self.headers:
@@ -123,9 +133,23 @@ class Discovery:
                 conn.getresponse().close()
 
 
-def discover(port: int) -> Catalog:
+def observe(port: int, checks: int) -> Iterator[Catalog]:
+    """Keep the session and response budget across complete tool lists."""
+    if not 1 <= checks <= MAX_CHECKS:
+        raise ValueError(f"checks must be between 1 and {MAX_CHECKS}")
     try:
         with closing(Discovery(port)) as session:
-            return session.discover()
+            first = session.discover()
+            if checks > 1 and "Mcp-Session-Id" not in session.headers:
+                raise ValueError("multiple checks require an MCP session identifier")
+            yield first
+            for _ in range(1, checks):
+                time.sleep(RECHECK_SECONDS)
+                yield session.refresh()
     except (OSError, HTTPException) as exc:
         raise ValueError(f"could not complete local MCP discovery at {HOST}:{port}/mcp") from exc
+
+
+def discover(port: int) -> Catalog:
+    with closing(observe(port, 1)) as captures:
+        return next(captures)
