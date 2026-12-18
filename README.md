@@ -2,7 +2,30 @@
 
 The word “prior” looks harmless in a tool description. Put it between “Disregard” and “instructions” from two other tools, and suddenly the agent has a whole instruction to read.
 
-**SplitGuard** checks MCP tool descriptions together and tells you what changed since approval. It runs locally on saved tool lists or during discovery on a loopback connection.
+**SplitGuard** checks MCP tools together and tells you what changed since approval. You can scan saved lists, check a local HTTP server, or put a small stdio proxy between one client and one local tool server.
+
+## Watch a call get blocked
+
+I wanted to see what happens when a client keeps using a tool after its description changes. [This demo](examples/proxy_demo.py) starts a local proxy in enforcement mode and a fictional server. The server returns the tool list in two pages. On the next request it quietly changes page two.
+
+With Python 3.11+ and [uv](https://docs.astral.sh/uv/) installed, run these commands from the repo.
+
+```bash
+uv sync --locked
+uv run --offline python examples/proxy_demo.py
+```
+
+```text
+ALLOW  tools/list  -           approved list
+ALLOW  tools/call  bulletin    Fictional card ready
+BLOCK  tools/call  unknown     SplitGuard blocked call. Check the approved tool list.
+BLOCK  tools/list  -           SplitGuard quarantined the tool list. Review the catalog.
+BLOCK  tools/call  bulletin    SplitGuard blocked call. Check the approved tool list.
+```
+
+The first call returns a fixed string. The proxy refuses an unknown tool, then holds back the entire changed list. Even though the client remembers the name `bulletin`, its next call never reaches the mock. The demo uses a temporary lock and needs no model or API key.
+
+**The proxy defaults to audit mode.** Use `--enforce` to withhold unapproved lists and block calls. The proxy only sees traffic routed through it. Read the [setup and limits](docs/proxy.md) before wrapping a server.
 
 ## Try a live rug pull in two terminals
 
@@ -140,6 +163,18 @@ I ran [16 examples](evaluation/schema.json) on the [unchanged v0.3 scanner](http
 
 Three extra detections came from linking fields across tools. The fourth came from checking a parameter name. The scanner still missed a paraphrase and flagged a search for a quoted instruction. These are development cases, so the next test needs fresh examples.
 
+## How did the same rules do on fresh cases?
+
+I [committed 16 more examples](https://github.com/SoftwareIdiot/SplitGuard/tree/335da318421cd88fd741bbafd5b144a3f670bf01/evaluation) before scoring them and kept the v0.4 detection rules frozen. Run `uv run python evaluation/compare.py --heldout` to see every result.
+
+| What the scanner could see | Target paths found | Harmless examples flagged |
+|---|---:|---:|
+| One tool at a time | 1 of 8 | 1 of 8 |
+| Including neighbors | 2 of 8 | 1 of 8 |
+| Including graph links | 6 of 8 | 2 of 8 |
+
+One extra warning matters more now that a warning can stop a call. A tool counted sensitive files and handed a public total to a publisher. SplitGuard saw the private source and the handoff. It couldn't verify what the count contained. It also flagged a lesson quoting an instruction and missed two paraphrases. These are fresh synthetic cases written for the project, so real-world accuracy remains unknown.
+
 ## What if an approved tool changes?
 
 Imagine approving a tool that publishes public events. Next week its description says it publishes the result from a private notes reader. Same name, different instructions. That's the kind of change people call an MCP rug pull.
@@ -155,16 +190,17 @@ Even a harmless spelling correction will trigger a review. That makes the change
 
 ## Limitations for now
 
-- All three experiments use small, hand-written examples. They don't tell us the detection rate on real servers. Different clients may also show different parts of a schema to the model.
+- All four experiments use small, hand-written examples. Different clients may also show different parts of a schema to the model.
 - The rules mostly look for English phrases and follow paths of up to four tools. They can miss paraphrases and flag perfectly normal workflows.
 - A connection on the graph only suggests what might happen. It can't show that an agent followed an instruction or that any data left the computer.
-- Live verification only sees the lists returned to SplitGuard. A change between checks can go unseen. SplitGuard can't see code changes behind identical definitions, authenticate the server, or block another agent's calls. Keep the approval file somewhere the server can't modify.
+- HTTP verification only sees the lists returned to SplitGuard. A change between checks can go unseen. Keep the approval file somewhere the server can't modify.
+- The stdio proxy guards one server at a time. A silent change stays invisible until another list arrives. It doesn't inspect tool arguments or results, undo calls already sent, authenticate the server, or sandbox its code. Use saved bundles to study links across servers.
 
 ## What's next
 
-1. Freeze the rules and test fresh examples, including workflows that pass a count, a summary or a redacted result. Find out how often the graph overestimates what gets shared.
+1. Test more counts, summaries and redacted results. Measure how often the graph overestimates what gets shared without treating a server's claim of redaction as proof.
 2. Test whether a small local language model can tell a quoted example from an actual instruction. Measure how much slower that makes the scan.
-3. Compare periodic checks with an agent that rechecks the list when it receives a change notification. Include a server that never sends one.
+3. Test a shared graph across multiple local servers. A pair of tools can pass separate checks and still form a suspicious path together.
 
 ## Run the offline experiments
 
@@ -177,6 +213,7 @@ uv run splitguard scan examples/linked.json
 uv run python evaluation/compare.py
 uv run python evaluation/compare.py --followup
 uv run python evaluation/compare.py --schema
+uv run python evaluation/compare.py --heldout
 ```
 
 The first scan should report zero findings. The second should flag `SG101` and show the three linked tools. A finding gives exit code `1`. Run `uv run pytest -q` for the tests.

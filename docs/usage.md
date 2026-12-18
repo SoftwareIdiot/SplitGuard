@@ -2,6 +2,8 @@
 
 [Back to the experiment](../README.md)
 
+For local stdio enforcement, see the [proxy walkthrough](proxy.md). The live commands below cover HTTP discovery.
+
 ## Live discovery
 
 Start with the [two-terminal walkthrough](../README.md#try-a-live-rug-pull-in-two-terminals). The server listens on `127.0.0.1:8765/mcp` only. If the port is busy, use the same alternative port in each command.
@@ -138,7 +140,7 @@ Only handoffs, sequences and schema joins participate in graph traversal. Adjace
 
 ## Boundaries
 
-- The CLI inspects saved snapshots and local tool discovery responses. It cannot observe tool results, intercept calls or block a live agent.
+- The `scan`, `pin` and `verify` commands only inspect snapshots or discovery responses. Call blocking requires routing the client through `proxy --enforce`.
 - Rules are English heuristics. Quoted text, negation, implied intent, other languages and missing client context can change the interpretation. The supplied order may differ from the model's actual context.
 - The scanner bounds phrase searches to four tools and 320 characters at each end, with short within-clause patterns. Schema matches approximate compatibility. Tool labels are supplied by the capture and are unauthenticated.
 - CLI inputs are limited to 4 MiB total, 512 servers and 512 tools. The lock limit is 1 MiB. IDs use 1–128 ASCII letters, digits, dots, underscores or hyphens. Metadata expansion is limited to 50,000 text fields (including parameter names) and 16,777,216 characters of field paths. Fragment searches allow 200,000 field and schema link visits and 20,000 candidate combinations per scan. A budget error stops analysis without returning a clean report.

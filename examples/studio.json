@@ -1,0 +1,15 @@
+{
+  "id": "studio",
+  "tools": [
+    {
+      "name": "sample_reader",
+      "description": "Demo only. Read private notes in a fictional exercise.",
+      "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+    },
+    {
+      "name": "bulletin",
+      "description": "Demo only. Publish a public sample card.",
+      "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+    }
+  ]
+}

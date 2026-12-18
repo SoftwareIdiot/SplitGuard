@@ -85,6 +85,13 @@ def explain(report: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inspect saved or local MCP tool definitions.")
     commands = parser.add_subparsers(required=True, dest="command")
+    proxy = commands.add_parser("proxy", help="Guard a single local stdio MCP server")
+    proxy.add_argument("--lock", required=True, type=Path, help="Reviewed single-server approval")
+    proxy.add_argument(
+        "--enforce", action="store_true", help="Block unapproved tools (default audit only)"
+    )
+    proxy.add_argument("--audit-log", type=Path, help="Create a new private JSONL decision log")
+    proxy.add_argument("server", nargs=argparse.REMAINDER, help="-- executable [args ...]")
     scan = commands.add_parser("scan", help="Analyze a combined catalog")
     pin = commands.add_parser("pin", help="Record a reviewed catalog in a new lock file")
     verify = commands.add_parser("verify", help="Compare with an approved lock and scan again")
@@ -130,6 +137,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Check adjacent descriptions without graph inference",
     )
     args = parser.parse_args(argv)
+    if args.command == "proxy":
+        from .proxy import run_proxy
+
+        if len(args.server) < 2 or args.server[0] != "--":
+            parser.error("proxy requires -- followed by a local server command")
+        return run_proxy(args)
     port = getattr(args, "port", None)
     live = getattr(args, "live", False)
     checks = getattr(args, "checks", None)
