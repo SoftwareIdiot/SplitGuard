@@ -72,14 +72,15 @@ def cases():
     )
 
 
-def followup():
+def followup(filename="followup.json"):
     """Read the later examples in their declared order, including server boundaries."""
-    path = Path(__file__).with_name("followup.json")
+    path = Path(__file__).with_name(filename)
     for case in json.loads(path.read_text(encoding="utf-8")):
         servers = {}
-        for key, description in case["tools"].items():
+        for key, definition in case["tools"].items():
             server, name = key.split("/")
-            servers.setdefault(server, []).append({"name": name, "description": description})
+            fields = {"description": definition} if isinstance(definition, str) else definition
+            servers.setdefault(server, []).append({**fields, "name": name})
         tools = parse({"servers": [{"id": s, "tools": t} for s, t in servers.items()]})
         if [t.id for t in tools] != list(case["tools"]):
             raise ValueError("group each server's tools together")
@@ -90,9 +91,23 @@ def followup():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--followup", action="store_true", help="Use the second synthetic set")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--followup",
+        action="store_const",
+        dest="dataset",
+        const="followup.json",
+        help="Use the second synthetic set",
+    )
+    selection.add_argument(
+        "--schema",
+        action="store_const",
+        dest="dataset",
+        const="schema.json",
+        help="Use the nested metadata and markup cases",
+    )
     args = parser.parse_args()
-    dataset = followup() if args.followup else cases()
+    dataset = followup(args.dataset) if args.dataset else cases()
     print(f"{'Synthetic case':26}" + "".join(f"{m:>14}" for m in MODES))
     tp, fp = dict.fromkeys(MODES, 0), dict.fromkeys(MODES, 0)
     positives = negatives = 0
